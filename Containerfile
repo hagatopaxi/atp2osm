@@ -1,6 +1,16 @@
 # Base images pinned by digest: a tag moves under the same name. Renovate or
 # a hand bump updates them — `podman pull` the tag, read its digest.
-FROM docker.io/library/python:3.11-slim@sha256:b701198cb708b68d9413ca67d6311bd97c9389a2c5fe4da0511fc652642366cd
+
+# Supercronic is built here: its released binaries embed the Go standard
+# library of their build date, and the image scan refuses the outdated ones.
+FROM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS supercronic
+RUN CGO_ENABLED=0 go install github.com/aptible/supercronic@v0.2.52
+
+FROM docker.io/library/python:3.11-slim@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d
+
+# Nothing uses them, uv installs into .venv; setuptools vendors vulnerable
+# copies of wheel and jaraco.context.
+RUN pip uninstall -y --root-user-action=ignore setuptools wheel
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     osm2pgsql \
@@ -10,8 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:c7db1d63057f268a8b6da8af9077850a60461f98d23db23c676a82089a050c91 /uv /uvx /bin/
 # Cron for containers: runs the daily refresh in the image that carries the
 # pipeline, so a deployment needs no scheduler on the host.
-ADD --chmod=755 --checksum=sha256:a53ae236602c7338aba3fbaff40bda6300eae3b9fedb8261eb06cfe3724430c1 \
-    https://github.com/aptible/supercronic/releases/download/v0.2.49/supercronic-linux-amd64 /bin/supercronic
+COPY --from=supercronic /go/bin/supercronic /bin/supercronic
 
 WORKDIR /app
 
