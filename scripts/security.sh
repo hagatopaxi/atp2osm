@@ -45,7 +45,11 @@ pip_audit() {
 	requirements=$(mktemp)
 	trap 'rm -f "$requirements"' EXIT
 	uv export --frozen --format requirements-txt --no-emit-project --quiet >"$requirements"
-	uvx --quiet pip-audit --strict --disable-pip --progress-spinner off -r "$requirements"
+	# CVE-2026-137940, ignored on 2026-12-24: a crash in Pillow's ImageMath, which
+	# neither this code nor staticmap uses. Every release up to 13.0.0 is affected
+	# and none fixes it yet. Remove once uv.lock holds a later, fixed Pillow.
+	uvx --quiet pip-audit --strict --disable-pip --progress-spinner off \
+		--ignore-vuln CVE-2026-137940 -r "$requirements"
 }
 
 # Secrets committed, in the pushed range or the whole history.
