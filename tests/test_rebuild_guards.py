@@ -1267,3 +1267,223 @@ def test_the_review_reads_its_proposals_off_the_views(refreshed: Connection) -> 
     assert change["old_tag"] == {"name": "Babylone", "shop": "clothes", "brand:wikidata": "Q1"}
     assert (change["subdivision_code"], change["subdivision_name"]) == ("75", "Paris")
     assert change["osm_timestamp"] is not None
+
+
+# =============================================================================
+# ATP2OSM_KEEP_DUMPS
+# =============================================================================
+
+
+@pytest.fixture
+def region_ts(monkeypatch: pytest.MonkeyPatch) -> list[datetime | Exception]:
+    """The region timestamp Geofabrik answers: the last one appended."""
+    answers: list[datetime | Exception] = [TS]
+
+    def timestamp(_region: osm.Region) -> datetime:
+        answer = answers[-1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(osm, "geofabrik_timestamp", timestamp)
+    return answers
+
+
+def kept(path: Path) -> list[str]:
+    """The versions kept of that working file."""
+    kept_dir = path.parent / "kept" / path.name
+    return sorted(p.name for p in kept_dir.iterdir()) if kept_dir.exists() else []
+
+
+def osm_run(monkeypatch: pytest.MonkeyPatch, newest: datetime) -> None:
+    geofabrik(monkeypatch, newest)
+    osm.download_pbf()
+    osm.run_osm2pgsql()
+
+
+@pytest.fixture
+def keeping(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATP2OSM_KEEP_DUMPS", "1")
+
+
+@pytest.mark.usefixtures("keeping")
+def test_a_forced_reimport_takes_the_kept_pbf(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    downloads: list[tuple[str, Path]],
+    osm2pgsql: list[Osm2pgsqlCall],
+    region_ts: list[datetime | Exception],
+) -> None:
+    pbf = osm.GEOFABRIK_REGIONS["france"]["pbf_path"]
+    pbf.unlink()
+    osm_run(monkeypatch, TS)
+    monkeypatch.setenv("ATP2OSM_FORCE", "1")
+
+    osm_run(monkeypatch, TS)
+
+    assert len(downloads) == 1
+    assert len(osm2pgsql) == 2
+    assert not pbf.exists()
+    assert len(kept(pbf)) == 1
+
+
+@pytest.mark.usefixtures("keeping")
+def test_a_kept_pbf_does_not_make_a_run_with_nothing_new_reimport(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    downloads: list[tuple[str, Path]],
+    osm2pgsql: list[Osm2pgsqlCall],
+    region_ts: list[datetime | Exception],
+) -> None:
+    osm.GEOFABRIK_REGIONS["france"]["pbf_path"].unlink()
+    osm_run(monkeypatch, TS)
+    # What osm-views records once the views are rebuilt.
+    record_import(pipeline, "osm", TS, "success")
+
+    osm_run(monkeypatch, TS)
+
+    assert len(downloads) == 1
+    assert len(osm2pgsql) == 1
+
+
+@pytest.mark.usefixtures("keeping")
+def test_a_new_geofabrik_version_is_downloaded_and_replaces_the_kept_one(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    downloads: list[tuple[str, Path]],
+    osm2pgsql: list[Osm2pgsqlCall],
+    region_ts: list[datetime | Exception],
+) -> None:
+    pbf = osm.GEOFABRIK_REGIONS["france"]["pbf_path"]
+    pbf.unlink()
+    osm_run(monkeypatch, TS)
+    first = kept(pbf)
+    region_ts.append(LATER)
+
+    osm_run(monkeypatch, LATER)
+
+    assert len(downloads) == 2
+    assert len(osm2pgsql) == 2
+    assert len(kept(pbf)) == 1
+    assert kept(pbf) != first
+
+
+@pytest.mark.usefixtures("keeping")
+def test_an_unreadable_region_timestamp_downloads_and_keeps_nothing(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    downloads: list[tuple[str, Path]],
+    region_ts: list[datetime | Exception],
+) -> None:
+    region_ts.append(requests.ConnectionError("down"))
+    geofabrik(monkeypatch, TS)
+
+    osm.download_pbf()
+
+    pbf = osm.GEOFABRIK_REGIONS["france"]["pbf_path"]
+    assert len(downloads) == 1
+    assert pbf.exists()
+    assert kept(pbf) == []
+
+
+@pytest.mark.usefixtures("keeping")
+def test_an_outage_on_one_region_leaves_the_kept_copies(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    region_ts: list[datetime | Exception],
+) -> None:
+    regions: dict[str, osm.Region] = {
+        name: {
+            "url": f"https://geofabrik.example/{name}-latest.osm.pbf",
+            "state_url": f"https://geofabrik.example/{name}-updates/state.txt",
+            "pbf_path": tmp_path / "osm" / f"{name}-latest.osm.pbf",
+        }
+        for name in ("france", "guyane")
+    }
+    monkeypatch.setattr(osm, "GEOFABRIK_REGIONS", regions)
+
+    def download(url: str, path: Path, **_kw: object) -> None:
+        if "guyane" in url:
+            raise SourceUnavailableError("Geofabrik")
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(b"pbf")
+
+    monkeypatch.setattr(osm, "download_large_file", download)
+    geofabrik(monkeypatch, TS)
+
+    with pytest.raises(SourceUnavailableError):
+        osm.download_pbf()
+
+    france = regions["france"]["pbf_path"]
+    assert not france.exists()
+    assert len(kept(france)) == 1
+
+
+def test_without_the_variable_nothing_is_kept_nor_asked(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    downloads: list[tuple[str, Path]],
+    atp_workdir: Path,
+    atp_history: dict[str, Any],
+) -> None:
+    def timestamp(_region: osm.Region) -> Never:
+        raise AssertionError("no timestamp request without ATP2OSM_KEEP_DUMPS")
+
+    monkeypatch.setattr(osm, "geofabrik_timestamp", timestamp)
+    geofabrik(monkeypatch, TS)
+    atp_history["runs"] = [run("r1", TS)]
+
+    osm.download_pbf()
+    atp.download_atp()
+
+    pbf = osm.GEOFABRIK_REGIONS["france"]["pbf_path"]
+    assert kept(pbf) == []
+    assert kept(atp_workdir / "output.zip") == []
+
+
+@pytest.mark.usefixtures("keeping")
+def test_a_forced_atp_rerun_takes_the_kept_zip_and_a_new_run_replaces_it(
+    pipeline: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    atp_workdir: Path,
+    atp_history: dict[str, Any],
+) -> None:
+    zip_path = atp_workdir / "output.zip"
+    atp_history["runs"] = [run("r1", TS)]
+    atp.download_atp()
+    zip_path.unlink()
+    monkeypatch.setenv("ATP2OSM_FORCE", "1")
+
+    atp.download_atp()
+
+    assert atp_history["fetched"].count("https://atp.example/r1/output.zip") == 1
+    assert atp_history["fetched"].count("https://atp.example/r1/stats.json") == 2
+    assert zip_path.exists()
+    assert (atp_workdir / "spiders.json").exists()
+    assert kept(zip_path) == ["r1"]
+
+    atp_history["runs"] = [run("r1", TS), run("r2", LATER)]
+    atp.download_atp()
+
+    assert "https://atp.example/r2/output.zip" in atp_history["fetched"]
+    assert kept(zip_path) == ["r2"]
+
+
+@pytest.mark.usefixtures("keeping")
+def test_an_atp_no_op_leaves_no_zip_to_extract_and_the_kept_copy(
+    pipeline: Connection,
+    atp_workdir: Path,
+    atp_history: dict[str, Any],
+) -> None:
+    zip_path = atp_workdir / "output.zip"
+    atp_history["runs"] = [run("r1", TS)]
+    atp.download_atp()
+    record_import(pipeline, "atp", TS, "success", "v1")
+
+    atp.download_atp()
+    atp.extract_atp()
+
+    assert not zip_path.exists()
+    assert not (atp_workdir / "geojson").exists()
+    assert kept(zip_path) == ["r1"]

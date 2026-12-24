@@ -13,11 +13,10 @@ import requests
 from psycopg import sql
 
 from src.config import get_country, get_database
-from src.pipeline import _matview
+from src.pipeline import _dumps, _matview
 from src.pipeline._db import (
     Connection,
     connect,
-    keep_dumps,
     last_import_comment,
     last_import_date,
     record_import,
@@ -477,7 +476,12 @@ def download_atp() -> None:
         delete_file_if_exists(ATP_DIR / "output.zip")
         delete_file_if_exists(SPIDERS_PATH)
 
-        download_large_file(run["output_url"], ATP_DIR / "output.zip", source="ATP")
+        zip_path = ATP_DIR / "output.zip"
+        run_id = run.get("run_id")
+        if not (run_id and _dumps.restore(zip_path, run_id)):
+            download_large_file(run["output_url"], zip_path, source="ATP")
+            if run_id:
+                _dumps.keep(zip_path, run_id)
 
         stats_url = run.get("stats_url")
         if stats_url:
@@ -744,13 +748,9 @@ def discard_workdir() -> None:
     """Erase what a run downloaded and derived, keeping latest.parquet.
 
     The parquet is deliberately kept: it is what lets import_atp no-op on a run
-    where ATP published nothing new. With keep_dumps() the output.zip is kept
-    too — a development run that prefers the disk over the download again.
+    where ATP published nothing new.
     """
-    kept = "output.zip" if keep_dumps() else ""
     for name in ["output.zip", "geojson", "ndgeojson", "split", "stats.json"]:
-        if name == kept:
-            continue
         path = ATP_DIR / name
         if not path.exists():
             continue

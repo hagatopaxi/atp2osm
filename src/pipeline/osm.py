@@ -13,7 +13,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from src.config import get_database, get_pipeline
-from src.pipeline import _matview
+from src.pipeline import _dumps, _matview
 from src.pipeline._db import (
     connect,
     keep_dumps,
@@ -177,6 +177,9 @@ def download_pbf() -> None:
         if pbf_path.exists():
             logger.info("PBF %s already present, skipping", name)
             continue
+        version = _kept_version(name, region)
+        if version is not None and _dumps.restore(pbf_path, version):
+            continue
         logger.info("Downloading %s...", name)
         try:
             download_large_file(region["url"], pbf_path, source="Geofabrik", session=_session)
@@ -188,6 +191,25 @@ def download_pbf() -> None:
                 delete_file_if_exists(downloaded["pbf_path"])
             raise
         logger.info("Downloaded %s", name)
+        if version is not None:
+            _dumps.keep(pbf_path, version)
+
+
+def _kept_version(name: str, region: Region) -> str | None:
+    """The version a kept PBF of this region goes by: its own Geofabrik
+    timestamp, read before the download: a publication in between leaves a
+    newer file under an older version, downloaded again next time, never an
+    old file taken for the new one. None without keep_dumps(), or when the
+    timestamp cannot be read.
+    """
+    if not keep_dumps():
+        return None
+    try:
+        ts = geofabrik_timestamp(region)
+    except (requests.RequestException, ValueError):
+        logger.warning("No timestamp for %s, its PBF will not be kept", name, exc_info=True)
+        return None
+    return ts.isoformat().replace(":", "")
 
 
 def _require_free_space(path: Path, needed_bytes: float) -> None:
@@ -358,9 +380,8 @@ def _import_pbfs() -> None:
 
     # Only once the tables are in: a swap that failed can be retried from
     # here without downloading again.
-    if not keep_dumps():
-        for p in pbf_paths:
-            p.unlink()
+    for p in pbf_paths:
+        p.unlink()
 
     logger.info("osm2pgsql import complete (%d file(s))", len(pbf_paths))
 

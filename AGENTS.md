@@ -147,6 +147,10 @@ podman-compose run osm2pgsql osm2pgsql --output flex -S /osm2pgsql/generic.lua -
 # Rebuild everything, ignoring what data_imports and the table stamps say
 # was already done (a file the code now reads differently, a doubt):
 #   ATP2OSM_FORCE=1 ./run-pipeline.sh
+# Development: keep every PBF and ATP zip downloaded under data/{osm,atp}/kept
+# (hard links, one version per file) and reuse it instead of downloading the
+# same version again; rm -r data/{osm,atp}/kept frees the disk:
+#   ATP2OSM_KEEP_DUMPS=1 ATP2OSM_FORCE=1 ./run-pipeline.sh
 
 # Import a fraction of the country instead of the nine extracts: shorten the
 # `geofabrik` list of a configuration file of your own, and point

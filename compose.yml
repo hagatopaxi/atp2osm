@@ -59,6 +59,7 @@ services:
     environment:
       ATP2OSM_CONFIG: /app/config.json
       ATP2OSM_FORCE: ${ATP2OSM_FORCE:-}
+      ATP2OSM_KEEP_DUMPS: ${ATP2OSM_KEEP_DUMPS:-}
     volumes:
       - ./config.json:/app/config.json:ro,Z
       - ./data:/app/data:Z

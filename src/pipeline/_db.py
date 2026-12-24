@@ -18,11 +18,11 @@ def forced() -> bool:
 
 
 def keep_dumps() -> bool:
-    """ATP2OSM_KEEP_DUMPS=1: the imported PBF files stay in data/osm and the
-    ATP output.zip in data/atp instead of being unlinked after the swap — a
-    development run that prefers paying the disk over the 625 MB again on the
-    next forced reimport. latest.parquet and the alltheplaces clone are kept
-    regardless.
+    """ATP2OSM_KEEP_DUMPS=1: every PBF and ATP output.zip downloaded is also
+    kept under data/{osm,atp}/kept, by version (Geofabrik timestamp, ATP
+    run_id), and a reimport that needs that exact version takes it from there
+    instead of downloading it again. For development: it changes no rebuild
+    decision, only where the bytes come from. See _dumps.
     """
     return bool(os.environ.get("ATP2OSM_KEEP_DUMPS"))
 
