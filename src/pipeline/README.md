@@ -36,6 +36,7 @@ Each step self-manages its own skip logic by querying the database or checking f
 
 | Variable | Default | Description |
 |---|---|---|
+| `ATP2OSM_KEEP_DUMPS` | unset | Development: keep every PBF and ATP `output.zip` downloaded under `data/{osm,atp}/kept/<file>/<version>` (Geofabrik timestamp, ATP run_id) and reuse it instead of downloading the same version again. Changes no rebuild decision. Removing `data/{osm,atp}/kept` frees the disk. |
 | `PIPELINE_WORKERS` | `cpu_count // 2` | Number of parallel workers for CPU-bound steps (`atp-convert`, `atp-split`, `atp-parquet`). Set to a lower value on a dev machine to stay responsive, higher on a dedicated server. |
 
 ## Files

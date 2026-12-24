@@ -17,6 +17,16 @@ def forced() -> bool:
     return bool(os.environ.get("ATP2OSM_FORCE"))
 
 
+def keep_dumps() -> bool:
+    """ATP2OSM_KEEP_DUMPS=1: every PBF and ATP output.zip downloaded is also
+    kept under data/{osm,atp}/kept, by version (Geofabrik timestamp, ATP
+    run_id), and a reimport that needs that exact version takes it from there
+    instead of downloading it again. For development: it changes no rebuild
+    decision, only where the bytes come from. See _dumps.
+    """
+    return bool(os.environ.get("ATP2OSM_KEEP_DUMPS"))
+
+
 def connect() -> Connection:
     return psycopg.connect(get_database().conninfo)
 

@@ -13,7 +13,7 @@ import requests
 from psycopg import sql
 
 from src.config import get_country, get_database
-from src.pipeline import _matview
+from src.pipeline import _dumps, _matview
 from src.pipeline._db import (
     Connection,
     connect,
@@ -476,7 +476,12 @@ def download_atp() -> None:
         delete_file_if_exists(ATP_DIR / "output.zip")
         delete_file_if_exists(SPIDERS_PATH)
 
-        download_large_file(run["output_url"], ATP_DIR / "output.zip", source="ATP")
+        zip_path = ATP_DIR / "output.zip"
+        run_id = run.get("run_id")
+        if not (run_id and _dumps.restore(zip_path, run_id)):
+            download_large_file(run["output_url"], zip_path, source="ATP")
+            if run_id:
+                _dumps.keep(zip_path, run_id)
 
         stats_url = run.get("stats_url")
         if stats_url:

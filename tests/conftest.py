@@ -297,6 +297,15 @@ class NetworkAccessError(AssertionError):
 
 
 @pytest.fixture(autouse=True)
+def no_pipeline_switches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's ATP2OSM_FORCE or ATP2OSM_KEEP_DUMPS changes what the
+    pipeline steps do: a test that wants one sets it.
+    """
+    monkeypatch.delenv("ATP2OSM_FORCE", raising=False)
+    monkeypatch.delenv("ATP2OSM_KEEP_DUMPS", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     import requests
 
